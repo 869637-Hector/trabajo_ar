@@ -1,0 +1,10 @@
+<class_libraries>
+    <library path="p14_llc_controller">
+    <class type="p14_llc_controller::LLCLocalPlanner"
+        base_class_type="nav2_core::Controller">
+        <description>
+            This is a controller plugin.
+        </description>
+    </class>
+    </library>
+</class_libraries>
