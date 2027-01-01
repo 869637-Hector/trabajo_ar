@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <package format="2">
-  <name>p14_llc_controller</name>
+  <name>p14_foa_controller</name>
   <version>0.0.0</version>
   <description>The AROB_lab4 package</description>
 

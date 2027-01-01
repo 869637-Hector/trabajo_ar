@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.5)
-project(p14_llc_controller)
+project(p14_foa_controller)
 
 find_package(ament_cmake REQUIRED)
 find_package(nav2_common REQUIRED)
@@ -29,17 +29,17 @@ set(dependencies
   tf2
 )
 
-add_library(p14_llc_controller SHARED
+add_library(p14_foa_controller SHARED
         src/llc_controller.cpp)
 
 # prevent pluginlib from using boost
-target_compile_definitions(p14_llc_controller PUBLIC "PLUGINLIB__DISABLE_BOOST_FUNCTIONS")
+target_compile_definitions(p14_foa_controller PUBLIC "PLUGINLIB__DISABLE_BOOST_FUNCTIONS")
 
-ament_target_dependencies(p14_llc_controller
+ament_target_dependencies(p14_foa_controller
   ${dependencies}
 )
 
-install(TARGETS p14_llc_controller
+install(TARGETS p14_foa_controller
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
@@ -61,11 +61,11 @@ if(BUILD_TESTING)
 endif()
 
 ament_export_include_directories(include)
-ament_export_libraries(p14_llc_controller)
+ament_export_libraries(p14_foa_controller)
 ament_export_dependencies(${dependencies})
 
 # Export plugin
-pluginlib_export_plugin_description_file(nav2_core p14_llc_controller.xml)
+pluginlib_export_plugin_description_file(nav2_core p14_foa_controller.xml)
 
 ament_package()
 

@@ -1,6 +1,6 @@
 <class_libraries>
-    <library path="p14_llc_controller">
-    <class type="p14_llc_controller::LLCLocalPlanner"
+    <library path="p14_foa_controller">
+    <class type="p14_foa_controller::LLCLocalPlanner"
         base_class_type="nav2_core::Controller">
         <description>
             This is a controller plugin.
