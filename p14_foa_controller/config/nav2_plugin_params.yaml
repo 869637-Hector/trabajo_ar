@@ -190,12 +190,19 @@ controller_server:
     FollowPath:
       plugin: "p14_foa_controller::LLCLocalPlanner" # In Iron and older versions, "/" was used instead of "::"
       debug_trajectory_details: True
+      #PID variables
       transform_tolerance: 1.0
-      lookahead_dist: 0.2
       k_p: 1.5
       k_i: 0.01
       k_d: 0.1
+      #foa variables
       #SPEED LIMITS OF THE ROBOT. ¿¿¿CUALES PONGO???
+      robot_radius: 0.22
+      D_gap: 0.30
+      D_scal: 1.0
+      d_c: 0.10
+      lookahead_dist: 0.5
+      k_att: 1.0
       max_linear_vel: 0.22
       max_angular_vel: 1.8
 local_costmap:

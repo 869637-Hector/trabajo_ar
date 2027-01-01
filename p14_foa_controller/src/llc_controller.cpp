@@ -54,25 +54,42 @@ void LLCLocalPlanner::configure(
   clock_ = node->get_clock();
 
   declare_parameter_if_not_declared(
-    node, plugin_name_ + ".lookahead_dist",
-    rclcpp::ParameterValue(0.4));
-  declare_parameter_if_not_declared(
     node, plugin_name_ + ".transform_tolerance", rclcpp::ParameterValue(
       0.1));
+  
+  
+  //-------------------------FOA CONTROLLER-------------------------
+  declare_parameter_if_not_declared(node, plugin_name_ + ".robot_radius", rclcpp::ParameterValue(0.22));
+  declare_parameter_if_not_declared(node, plugin_name_ + ".D_gap", rclcpp::ParameterValue(0.30));
+  declare_parameter_if_not_declared(node, plugin_name_ + ".D_scal", rclcpp::ParameterValue(1.0));
+  declare_parameter_if_not_declared(node, plugin_name_ + ".d_c", rclcpp::ParameterValue(0.10));
+  declare_parameter_if_not_declared(node, plugin_name_ + ".lookahead_dist", rclcpp::ParameterValue(0.5));
+  declare_parameter_if_not_declared(node, plugin_name_ + ".k_att", rclcpp::ParameterValue(1.0));
+  declare_parameter_if_not_declared(node, plugin_name_ + ".max_linear_vel", rclcpp::ParameterValue(0.22));
+  declare_parameter_if_not_declared(node, plugin_name_ + ".max_angular_vel", rclcpp::ParameterValue(1.8));
+
+  node->get_parameter(plugin_name_ + ".robot_radius", robot_radius_);
+  node->get_parameter(plugin_name_ + ".D_gap", D_gap_);
+  node->get_parameter(plugin_name_ + ".D_scal", D_scal_);
+  node->get_parameter(plugin_name_ + ".d_c", d_c_);
+  node->get_parameter(plugin_name_ + ".lookahead_dist", lookahead_dist_);
+  node->get_parameter(plugin_name_ + ".k_att", k_att_);
+  node->get_parameter(plugin_name_ + ".max_linear_vel", max_linear_vel_);
+  node->get_parameter(plugin_name_ + ".max_angular_vel", max_angular_vel_);
+
+  //Suscripción al sensor LiDAR
+  scan_sub_ = node->create_subscription<sensor_msgs::msg::LaserScan>(
+  "/scan", rclcpp::SensorDataQoS(),
+  std::bind(&LLCLocalPlanner::scanCallback, this, std::placeholders::_1)); //Con std::bind cada vez que llega un mensaje, ROS2 llamará a la función scanCallback
+
   //-------------------------PID CONTROLLER-------------------------
   declare_parameter_if_not_declared(node, plugin_name_ + ".kp", rclcpp::ParameterValue(1.5));
   declare_parameter_if_not_declared(node, plugin_name_ + ".ki", rclcpp::ParameterValue(0.0));
   declare_parameter_if_not_declared(node, plugin_name_ + ".kd", rclcpp::ParameterValue(0.1));
-  declare_parameter_if_not_declared(node, plugin_name_ + ".max_linear_vel", rclcpp::ParameterValue(0.22));
-  declare_parameter_if_not_declared(node, plugin_name_ + ".max_angular_vel", rclcpp::ParameterValue(1.8));
-  //declare_parameter_if_not_declared(node, plugin_name_ + ".goal_tolerance", rclcpp::ParameterValue(0.05));
 
   node->get_parameter(plugin_name_ + ".kp", kp_);
   node->get_parameter(plugin_name_ + ".ki", ki_);
   node->get_parameter(plugin_name_ + ".kd", kd_);
-  node->get_parameter(plugin_name_ + ".max_linear_vel", max_linear_vel_);
-  node->get_parameter(plugin_name_ + ".max_angular_vel", max_angular_vel_);
-  //node->get_parameter(plugin_name_ + ".goal_tolerance", goal_tolerance_);
   //-----------------------------------------------------------------
 
   node->get_parameter(plugin_name_ + ".lookahead_dist", lookahead_dist_);    
@@ -83,6 +100,13 @@ void LLCLocalPlanner::configure(
   global_pub_ = node->create_publisher<nav_msgs::msg::Path>("received_global_plan", 1);
 }
 
+//Function to read the last measurement of the laser
+void LLCLocalPlanner::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr msg)
+{
+  std::lock_guard<std::mutex> lock(scan_mutex_);
+  last_scan_ = msg;
+}
+
 void LLCLocalPlanner::cleanup()
 {
   RCLCPP_INFO(
@@ -90,6 +114,7 @@ void LLCLocalPlanner::cleanup()
     "Cleaning up controller: %s of type llc_controller::LLCLocalPlanner",
     plugin_name_.c_str());
   global_pub_.reset();
+  scan_sub_.reset();
 }
 
 void LLCLocalPlanner::activate()
