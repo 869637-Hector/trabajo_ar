@@ -12,7 +12,7 @@
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "nav2_core/goal_checker.hpp" //To be able to check xy_tolerance and yaw_tolerance
 
-namespace p14_llc_controller
+namespace p14_foa_controller
 {
 
 class LLCLocalPlanner : public nav2_core::Controller
@@ -81,6 +81,6 @@ protected:
 
 };
 
-}  // namespace p14_llc_controller
+}  // namespace p14_foa_controller
 
 #endif  //LLC_CONTROLLER_H

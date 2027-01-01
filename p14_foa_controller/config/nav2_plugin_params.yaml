@@ -188,7 +188,7 @@ controller_server:
     #  RotateToGoal.slowing_factor: 5.0
     #  RotateToGoal.lookahead_time: -1.0
     FollowPath:
-      plugin: "p14_llc_controller::LLCLocalPlanner" # In Iron and older versions, "/" was used instead of "::"
+      plugin: "p14_foa_controller::LLCLocalPlanner" # In Iron and older versions, "/" was used instead of "::"
       debug_trajectory_details: True
       transform_tolerance: 1.0
       lookahead_dist: 0.2

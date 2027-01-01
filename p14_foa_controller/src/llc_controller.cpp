@@ -14,7 +14,7 @@ using std::abs;
 using nav2_util::declare_parameter_if_not_declared;
 using nav2_util::geometry_utils::euclidean_distance;
 
-namespace p14_llc_controller
+namespace p14_foa_controller
 {
 
 /**
@@ -363,7 +363,7 @@ bool LLCLocalPlanner::transformPose(
   return false;
 }
 
-}  // namespace p14_llc_controller
+}  // namespace p14_foa_controller
 
 // Register this controller as a nav2_core plugin
-PLUGINLIB_EXPORT_CLASS(p14_llc_controller::LLCLocalPlanner,nav2_core::Controller)
+PLUGINLIB_EXPORT_CLASS(p14_foa_controller::LLCLocalPlanner,nav2_core::Controller)
