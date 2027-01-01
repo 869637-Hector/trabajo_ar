@@ -81,17 +81,6 @@ protected:
   nav_msgs::msg::Path global_plan_;
   std::shared_ptr<rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Path>> global_pub_;
 
-  //-------------------------PID CONTROLLER-------------------------
-  // PID parameters and speed limits of the robot
-  double kp_, ki_, kd_;
-  //double goal_tolerance_;
-
-  // Errors and times needed to compute the actuators
-  double integral_error_ {0.0};
-  double prev_error_ {0.0};
-  rclcpp::Time last_time_ {0, 0, RCL_ROS_TIME}; //{seconds, nanoseconds, ROS time instead of System time}
-  //-----------------------------------------------------------------
-
 };
 
 }  // namespace p14_foa_controller

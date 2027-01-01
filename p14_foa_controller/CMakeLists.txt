@@ -28,6 +28,7 @@ set(dependencies
   nav2_util
   nav2_core
   tf2
+  sensor_msgs
 )
 
 add_library(p14_foa_controller SHARED

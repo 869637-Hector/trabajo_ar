@@ -82,17 +82,7 @@ void LLCLocalPlanner::configure(
   "/scan", rclcpp::SensorDataQoS(),
   std::bind(&LLCLocalPlanner::scanCallback, this, std::placeholders::_1)); //Con std::bind cada vez que llega un mensaje, ROS2 llamará a la función scanCallback
 
-  //-------------------------PID CONTROLLER-------------------------
-  declare_parameter_if_not_declared(node, plugin_name_ + ".kp", rclcpp::ParameterValue(1.5));
-  declare_parameter_if_not_declared(node, plugin_name_ + ".ki", rclcpp::ParameterValue(0.0));
-  declare_parameter_if_not_declared(node, plugin_name_ + ".kd", rclcpp::ParameterValue(0.1));
 
-  node->get_parameter(plugin_name_ + ".kp", kp_);
-  node->get_parameter(plugin_name_ + ".ki", ki_);
-  node->get_parameter(plugin_name_ + ".kd", kd_);
-  //-----------------------------------------------------------------
-
-  node->get_parameter(plugin_name_ + ".lookahead_dist", lookahead_dist_);    
   double transform_tolerance;
   node->get_parameter(plugin_name_ + ".transform_tolerance", transform_tolerance);
   transform_tolerance_ = rclcpp::Duration::from_seconds(transform_tolerance);
@@ -146,8 +136,8 @@ geometry_msgs::msg::TwistStamped LLCLocalPlanner::computeVelocityCommands(
   const geometry_msgs::msg::Twist & velocity,
   nav2_core::GoalChecker * goal_checker)
 {
-   (void)velocity;
-  //(void)goal_checker;
+  (void)velocity;
+  (void)goal_checker;
 
   auto transformed_plan = transformGlobalPlan(pose); //Local costmap plan transformed to local frame of the robot
 
@@ -164,80 +154,116 @@ geometry_msgs::msg::TwistStamped LLCLocalPlanner::computeVelocityCommands(
   
   
   //include here your code for the low level controller
-  //-------------------------PID CONTROLLER-------------------------
+  //-------------------------FOA CONTROLLER-------------------------
+  //(0) Read of laser measurements
+  sensor_msgs::msg::LaserScan::ConstSharedPtr scan;
+  {
+    std::lock_guard<std::mutex> lock(scan_mutex_);
+    scan = last_scan_;
+  }
+  if (!scan) {
+    RCLCPP_WARN_THROTTLE(logger_, *clock_, 1000, "No /scan data");
+    geometry_msgs::msg::TwistStamped stop;   // velocidades a 0 por defecto
+    stop.header.frame_id = pose.header.frame_id;
+    stop.header.stamp = clock_->now();
+    return stop;
+  }
+
   //(1) Intermediate target within the local costmap plan at a distance lookahead_dist of current robot's pose
   auto goal_pose = goal_pose_it->pose;
 
-  //(2) Last position of the LOCAL plan. When we are far from goal it is the point at the border of local costmap. When close to goal it is the FINAL GOAL
-  auto final_goal_pose = transformed_plan.poses.back().pose; 
-
-  //(3) Distance to final point of the local plan. std::hypot = sqrt(x^2+y^2)
-  double dist_to_goal = hypot(final_goal_pose.position.x, final_goal_pose.position.y);
-
-  //(4) Compute dt
-  rclcpp::Time current_time = clock_->now();
-  double dt = (current_time - last_time_).seconds();
-  if (dt <= 0.0 || dt > 1.0) { //First iteration or long pause
-    dt = 0.05;  // Freq = 20 Hz
-  }
-  last_time_ = current_time;
-
-  //(5) Compute heading error (error de orientación) [-pi, pi]
-  double heading_error = std::atan2(goal_pose.position.y, goal_pose.position.x);
-
-  //(6) Obtain tolerances of goal checker of Nav2 (xy, yaw) 
-  geometry_msgs::msg::Pose pose_tolerance;
-  geometry_msgs::msg::Twist velocity_tolerance;
-  double xy_tolerance = 0.15;   // We assign a value in case goal_checker fails
-  double yaw_tolerance = 0.25;  
-  if (goal_checker && goal_checker->getTolerances(pose_tolerance, velocity_tolerance)) {
-    xy_tolerance = pose_tolerance.position.x;
-    yaw_tolerance = tf2::getYaw(pose_tolerance.orientation);
+  //(2) Compute desired velocity (directly go from robot position to goal_pose). vN=k(goal_pose - (dc,0))
+  double vNx = k_att_*(goal_pose.position.x - d_c_);
+  double vNy = k_att_*goal_pose.position.y;
+  //Limit to v_max
+  double vNnorm = std::hypot(vNx,vNy);
+  if(vNnorm > max_linear_vel_){
+    vNx = max_linear_vel_ * vNx / vNnorm;
+    vNy = max_linear_vel_ * vNy / vNnorm;
   }
 
-  //(7) Compute linear and angular velocities
-  double v = 0.0;
-  double w = 0.0;
+  //(3) Compute delta (angle between measurements of laser) and wnorm
+  double delta = scan->angle_increment;
+  double wnorm = D_gap_*delta/(2*D_scal_);
+  
+  //(4) Initialize the counters of the sum over laser points
+  double sumW=0.0, rhatx=0.0, rhaty=0.0;
 
-  //(7.1) If we are close to goal in distance, linear velocity is 0 and we check the angular velocity
-  if (dist_to_goal < xy_tolerance) { 
-    //Goal reached so we align the orientation
-    v = 0.0;
-    double yaw_error = tf2::getYaw(final_goal_pose.orientation);
-    if (std::abs(yaw_error) <= yaw_tolerance) { //(7.1.1) If the robot is oriented inside the yaw tolerance
-      w = 0.0;
-    } else {  //(7.1.2) If the robot is not oriented inside the yaw tolerance
-      //We correct its orientation using the yaw_error (error wrt final goal) instead of wrt target
-      w = std::clamp(kp_ * yaw_error, -max_angular_vel_, max_angular_vel_);
+  //(5) Transformation from base_scan to base_link
+  auto tf_robot_laser = tf_->lookupTransform(costmap_ros_->getBaseFrameID(), scan->header.frame_id, tf2::TimePointZero);
+  double tx = tf_robot_laser.transform.translation.x;
+  double ty = tf_robot_laser.transform.translation.y;
+  double yaw = tf2::getYaw(tf_robot_laser.transform.rotation);
+
+  //(6) Loop over all laser points
+  for (size_t i = 0; i < scan->ranges.size(); ++i){
+    double d = scan->ranges[i]; //Laser position in scan_frame
+
+    if(!std::isfinite(d) || d < scan->range_min || d > scan->range_max) { //invalid ray: Hasn't impacted an obstacle
+      continue;
     }
-    integral_error_ = 0.0;
-    prev_error_ = 0.0;
-  } else { 
-  //(7.2) Compute PID to obtain w. Obtain v just from distance
-    integral_error_ += heading_error * dt;
-    integral_error_ = std::clamp(integral_error_, -1.0, 1.0);  // Anti-windup
-    double derivative_error = (heading_error - prev_error_) / dt;
-    prev_error_ = heading_error;
 
-    w = kp_ * heading_error + ki_ * integral_error_ + kd_ * derivative_error;
-    w = std::clamp(w, -max_angular_vel_, max_angular_vel_);
+    double ang = scan->angle_min + i * scan->angle_increment + yaw;
+    //Laser point position wrt d_c frame
+    double px = tx + d * std::cos(ang) - d_c_;
+    double py = ty + d * std::sin(ang);
 
-    // Linear velocity v depends on Euclidian distance to goal (that already takes into account the angle)
-    //If |heading_error| >= 90 deg, cos <= 0 -> v = 0. WE REQUIRE ROBOT FIRST TO ROTATE BEFORE MOVING (bc we would be getting far from the goal)
-    double alignment = std::max(0.0, std::cos(heading_error));
-    //As we get closer to the goal than lookahead distance, we keep DECREASING linear velocity
-    double dist_factor = std::min(1.0, dist_to_goal / lookahead_dist_);
+    double pnorm = std::hypot(px, py);
 
-    v = max_linear_vel_ * dist_factor * alignment; //Atenuation factors to max_linear_vel if it is close to goal and it is not aligned
-    v = std::clamp(v, 0.0, max_linear_vel_);
+    double Di = std::max(pnorm - robot_radius_, 0.01); 
+    double rix = -px / pnorm; //If we are working in robot's (d_c,0) frame the robot is already in position (0,0)
+    double riy = -py / pnorm;
+
+    double wi = D_scal_/Di;
+
+    sumW += wi;
+    rhatx += wi*rix;
+    rhaty += wi*riy;
   }
+
+  //(7) rhat y rhatnorm
+  sumW = std::min(sumW, wnorm);
+  rhatx = sumW * rhatx;
+  rhaty = sumW * rhaty;
+  double rhatnorm = std::hypot(rhatx, rhaty);
+  RCLCPP_INFO_THROTTLE(logger_, *clock_, 1000,
+  "rhatnorm=%.2f  rhat=(%.2f, %.2f)  vN=(%.2f, %.2f)", rhatnorm, rhatx, rhaty, vNx, vNy);
+
+  if(rhatnorm < 1e-6){
+    geometry_msgs::msg::TwistStamped cmd_vel;
+    cmd_vel.header.frame_id = pose.header.frame_id;
+    cmd_vel.header.stamp = clock_->now();
+    cmd_vel.twist.linear.x = vNx; //PUT HERE THE CURRENT VELOCITY OF THE PLATFORM
+    cmd_vel.twist.angular.z = vNy/d_c_;
+
+    return cmd_vel;
+  }
+
+  //(8) lambdar y lambdae
+  double lambdar = rhatnorm < 2.0 ? std::cos(M_PI*rhatnorm/2.0): -1;
+  lambdar = ((rhatx*vNx + rhaty*vNy)>0 && rhatnorm > 1.0) ? -lambdar: lambdar;
+  double lambdae = rhatnorm < 1.0 ? 1.0 + std::sin(M_PI*rhatnorm/2.0): 2.0*std::sin(M_PI/(2.0*rhatnorm));
+
+  //(9) Velocidad del punto adelantado calculada con Modulation matrix: psipunto = E @ D @ E.T @ vN
+  double rx = rhatx / rhatnorm;
+  double ry = rhaty / rhatnorm;
+  double rdotvN = rx * vNx + ry * vNy;
+  double edotvN = -ry * vNx + rx * vNy;
+  double psipuntox = lambdar * rdotvN * rx - lambdae * edotvN * ry;
+  double psipuntoy = lambdar * rdotvN * ry + lambdae * edotvN * rx;
+
+  //(10) Transformation to linear and angular velocities
+  double v = psipuntox;
+  double w = psipuntoy / d_c_;
+  double scale = std::max({1.0, std::abs(v) / max_linear_vel_, std::abs(w) / max_angular_vel_}); //We cannot use clamp because the robot may want to go backwards and we may change the velocity direction
+  v /= scale;
+  w /= scale;
   //-----------------------------------------------------------------
 
   // Create and publish a TwistStamped message with the desired velocity
   geometry_msgs::msg::TwistStamped cmd_vel;
   cmd_vel.header.frame_id = pose.header.frame_id;
-  //cmd_vel.header.stamp = clock_->now();
-  cmd_vel.header.stamp = current_time;
+  cmd_vel.header.stamp = clock_->now();
   cmd_vel.twist.linear.x = v; //PUT HERE THE CURRENT VELOCITY OF THE PLATFORM
   cmd_vel.twist.angular.z = w;
 
@@ -248,11 +274,6 @@ void LLCLocalPlanner::setPlan(const nav_msgs::msg::Path & path)
 {
   global_pub_->publish(path);
   global_plan_ = path;
-  //-------------------------PID CONTROLLER--------------------------
-  integral_error_ = 0.0; //Every time the global route is recalculated we restart PID variables
-  prev_error_ = 0.0;
-  last_time_ = clock_->now();
-  //-----------------------------------------------------------------
 
 }
 
